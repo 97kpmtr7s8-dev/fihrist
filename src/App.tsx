@@ -130,11 +130,9 @@ function loadCustomDuaCategories(): string[] {
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('search');
 
-  // Gemini API Key Modal state
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(() => Boolean(getSavedGeminiKey()));
 
-  // Search form & parameters
   const [inputValue, setInputValue] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [edition, setEdition] = useState<EditionId>('tr.diyanet');
@@ -146,27 +144,22 @@ export default function App() {
   const [sort, setSort] = useState<SortOrder>('mushaf');
   const [page, setPage] = useState(1);
 
-  // Display options
   const [showArabic, setShowArabic] = useState(true);
   const [showTransliteration, setShowTransliteration] = useState(false);
 
-  // Search result state
   const [searchData, setSearchData] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Saved verses, curated duas & recent queries
   const [savedVerses, setSavedVerses] = useState<SavedVerse[]>(loadSavedVerses);
   const [bookmarkedDuas, setBookmarkedDuas] = useState<BookmarkedDua[]>(loadBookmarkedDuas);
   const [customDuaCategories, setCustomDuaCategories] = useState<string[]>(loadCustomDuaCategories);
   const [recentQueries, setRecentQueries] = useState<RecentQueryEntry[]>(loadRecentQueries);
 
-  // Reader drawer state
   const [drawerSurah, setDrawerSurah] = useState<number | null>(null);
   const [drawerHighlightAyah, setDrawerHighlightAyah] = useState<number | null>(null);
   const [loadingRandom, setLoadingRandom] = useState(false);
 
-  // Tafsir reader state (Elmalılı Hamdi Yazır Turkish + İbn Kesîr Arabic)
   const [tafsirSource, setTafsirSource] = useState<TafsirSource>('elmalili');
   const [elmaliliTarget, setElmaliliTarget] = useState<ElmaliliTarget>({
     type: 'surah',
@@ -192,7 +185,6 @@ export default function App() {
     [bookmarkedDuas]
   );
 
-  // Persist bookmarks, curated duas & recent queries
   useEffect(() => {
     try {
       localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedVerses));
@@ -225,7 +217,6 @@ export default function App() {
     }
   }, [recentQueries]);
 
-  // Execute search whenever committed query or filter options change
   useEffect(() => {
     const trimmed = submittedQuery.trim();
     if (!trimmed) {
@@ -436,45 +427,6 @@ export default function App() {
 
   const handleRemoveDua = useCallback((key: string) => {
     setBookmarkedDuas((prev) => prev.filter((item) => item.key !== key));
-  }, []);
-
-  const handleAddCustomDuaCategory = useCallback((name: string) => {
-    const cleaned = name.trim();
-    if (!cleaned) return;
-    setCustomDuaCategories((prev) => {
-      if (
-        DEFAULT_DUA_CATEGORIES.includes(cleaned) ||
-        prev.includes(cleaned)
-      ) {
-        return prev;
-      }
-      return [...prev, cleaned];
-    });
-  }, []);
-
-  const handleRemoveCustomDuaCategory = useCallback((name: string) => {
-    setCustomDuaCategories((prev) => prev.filter((cat) => cat !== name));
-  }, []);
-
-  const handleOpenContext = useCallback((surahNumber: number, ayahNumber: number) => {
-    setDrawerSurah(surahNumber);
-    setDrawerHighlightAyah(ayahNumber);
-  }, []);
-
-  const handleOpenSurah = useCallback((surahNumber: number) => {
-    setDrawerSurah(surahNumber);
-    setDrawerHighlightAyah(null);
-  }, []);
-
-  const handleOpenTafsir = useCallback((surahNumber: number, ayahNumber: number) => {
-    setDrawerSurah(null);
-    setDrawerHighlightAyah(null);
-    setElmaliliTarget({ type: 'ayah', surahNumber, ayahNumber });
-    setTafsirTarget({ type: 'ayah', surahNumber, ayahNumber });
-    setActiveTab('tafsir');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
   const handleSelectTafsirSource = useCallback(
     (nextSource: TafsirSource) => {
       if (nextSource === tafsirSource) return;
@@ -570,4 +522,937 @@ export default function App() {
     ];
 
     if (activeTab === 'search') {
-      if (
+      if (submittedQuery) {
+        const displayQuery =
+          submittedQuery.length > 26
+            ? `${submittedQuery.slice(0, 26)}…`
+            : submittedQuery;
+        items.push({
+          id: 'search-results',
+          label: `Arama Sonuçları: “${displayQuery}”`,
+          onClick: () => {
+            closeDrawer();
+            setSurahFilter(null);
+            setJuzFilter(null);
+            setRevelation('all');
+            setPage(1);
+          },
+        });
+
+        if (revelation !== 'all') {
+          items.push({
+            id: `revelation-${revelation}`,
+            label: `${revelation} Sureler`,
+            onClick: () => {
+              closeDrawer();
+              setSurahFilter(null);
+              setJuzFilter(null);
+              setPage(1);
+            },
+          });
+        }
+
+        if (activeSurahMeta) {
+          items.push({
+            id: `filter-surah-${activeSurahMeta.number}`,
+            label: `${activeSurahMeta.number}. ${activeSurahMeta.turkishName} Suresi`,
+            onClick: drawerSurah !== null ? closeDrawer : undefined,
+          });
+        } else if (juzFilter !== null) {
+          items.push({
+            id: `filter-juz-${juzFilter}`,
+            label: `${juzFilter}. Cüz`,
+            onClick: drawerSurah !== null ? closeDrawer : undefined,
+          });
+        }
+      }
+    } else if (activeTab === 'surahs') {
+      items.push({
+        id: 'surahs',
+        label: 'Sureler Dizini',
+        onClick: drawerSurah !== null ? closeDrawer : undefined,
+      });
+    } else if (activeTab === 'juzes') {
+      items.push({
+        id: 'juzes',
+        label: 'Cüzler Dizini',
+        onClick: drawerSurah !== null ? closeDrawer : undefined,
+      });
+    } else if (activeTab === 'duas') {
+      items.push({
+        id: 'duas',
+        label: 'Kur’an Duaları',
+        onClick: drawerSurah !== null ? closeDrawer : undefined,
+      });
+    } else if (activeTab === 'concepts') {
+      items.push({
+        id: 'concepts',
+        label: 'Kavramlar',
+        onClick: drawerSurah !== null ? closeDrawer : undefined,
+      });
+    } else if (activeTab === 'saved') {
+      items.push({
+        id: 'saved',
+        label: 'Kaydedilen Ayetler',
+        onClick: drawerSurah !== null ? closeDrawer : undefined,
+      });
+    } else if (activeTab === 'tafsir') {
+      items.push({
+        id: 'tafsir',
+        label: 'Tefsir',
+        onClick: () => {
+          closeDrawer();
+          if (tafsirSource === 'elmalili') {
+            setElmaliliTarget({ type: 'surah', surahNumber: 1, page: 1 });
+          } else {
+            setTafsirTarget({ type: 'surah', surahNumber: 1 });
+          }
+        },
+      });
+
+      if (tafsirSource === 'elmalili') {
+        items.push({
+          id: 'tafsir-elmalili',
+          label: 'Elmalılı Hamdi Yazır',
+          onClick: () => {
+            closeDrawer();
+            setElmaliliTarget({ type: 'surah', surahNumber: 1, page: 1 });
+          },
+        });
+
+        const surahMeta = SURAH_BY_NUMBER.get(elmaliliTarget.surahNumber);
+        if (surahMeta) {
+          items.push({
+            id: `elmalili-surah-${surahMeta.number}`,
+            label: `${surahMeta.number}. ${surahMeta.turkishName} Suresi`,
+            onClick: () => {
+              closeDrawer();
+              setElmaliliTarget({
+                type: 'surah',
+                surahNumber: surahMeta.number,
+                page: 1,
+              });
+            },
+          });
+        }
+
+        if (elmaliliTarget.type === 'ayah') {
+          items.push({
+            id: `elmalili-ayah-${elmaliliTarget.surahNumber}-${elmaliliTarget.ayahNumber}`,
+            label: `${elmaliliTarget.ayahNumber}. Ayet`,
+          });
+        } else if (elmaliliTarget.page > 1) {
+          items.push({
+            id: `elmalili-page-${elmaliliTarget.page}`,
+            label: `Sayfa ${elmaliliTarget.page}`,
+          });
+        }
+      } else {
+        items.push({
+          id: 'tafsir-ibn-kathir',
+          label: 'İbn Kesîr',
+          onClick: () => {
+            closeDrawer();
+            setTafsirTarget({ type: 'surah', surahNumber: 1 });
+          },
+        });
+
+        const resolvedSurahNum =
+          tafsirTarget.type === 'page'
+            ? findSurahNumberForShamelaPage(tafsirTarget.pageId)
+            : tafsirTarget.surahNumber;
+
+        if (resolvedSurahNum === 0) {
+          items.push({
+            id: 'ibn-kathir-mukaddime',
+            label: 'Mukaddime',
+            onClick:
+              tafsirTarget.type === 'page'
+                ? () => {
+                    closeDrawer();
+                    setTafsirTarget({ type: 'surah', surahNumber: 0 });
+                  }
+                : undefined,
+          });
+        } else if (resolvedSurahNum && resolvedSurahNum >= 1) {
+          const surahMeta = SURAH_BY_NUMBER.get(resolvedSurahNum);
+          if (surahMeta) {
+            items.push({
+              id: `ibn-kathir-surah-${surahMeta.number}`,
+              label: `${surahMeta.number}. ${surahMeta.turkishName} Suresi`,
+              onClick: () => {
+                closeDrawer();
+                setTafsirTarget({ type: 'surah', surahNumber: surahMeta.number });
+              },
+            });
+          }
+        }
+
+        if (tafsirTarget.type === 'ayah') {
+          items.push({
+            id: `ibn-kathir-ayah-${tafsirTarget.surahNumber}-${tafsirTarget.ayahNumber}`,
+            label: `${tafsirTarget.ayahNumber}. Ayet`,
+          });
+        } else if (tafsirTarget.type === 'page') {
+          items.push({
+            id: `ibn-kathir-page-${tafsirTarget.pageId}`,
+            label: `Şamile s. ${tafsirTarget.pageId}`,
+          });
+        }
+      }
+    }
+
+    if (drawerSurah !== null) {
+      const drawerMeta = SURAH_BY_NUMBER.get(drawerSurah);
+      if (drawerMeta) {
+        items.push({
+          id: `drawer-surah-${drawerMeta.number}`,
+          label: `${drawerMeta.number}. ${drawerMeta.turkishName} Suresi`,
+          onClick:
+            drawerHighlightAyah !== null
+              ? () => setDrawerHighlightAyah(null)
+              : undefined,
+        });
+        if (drawerHighlightAyah !== null) {
+          items.push({
+            id: `drawer-ayah-${drawerMeta.number}-${drawerHighlightAyah}`,
+            label: `${drawerHighlightAyah}. Ayet`,
+          });
+        }
+      }
+    }
+
+    return items;
+  }, [
+    activeTab,
+    submittedQuery,
+    revelation,
+    activeSurahMeta,
+    juzFilter,
+    tafsirSource,
+    elmaliliTarget,
+    tafsirTarget,
+    drawerSurah,
+    drawerHighlightAyah,
+  ]);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8F6F1] text-[#1B1917]">
+      <TopBar
+        activeTab={activeTab}
+        savedCount={savedVerses.length}
+        duasCount={bookmarkedDuas.length}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onRandomAyah={handleRandomAyah}
+        loadingRandom={loadingRandom}
+      />
+
+      <BreadcrumbBar items={breadcrumbItems} />
+
+      <main className="flex-1">
+        {activeTab === 'surahs' && (
+          <SurahDirectory onOpenSurah={handleOpenSurah} />
+        )}
+
+        {activeTab === 'juzes' && (
+          <JuzDirectory onOpenVerse={handleOpenContext} />
+        )}
+
+        {activeTab === 'duas' && (
+          <DuasView
+            bookmarkedDuas={bookmarkedDuas}
+            customCategories={customDuaCategories}
+            edition={edition}
+            audio={audio}
+            onEditionChange={(nextEdition) => setEdition(nextEdition)}
+            onSaveDua={handleSaveDua}
+            onUpdateDua={handleUpdateDua}
+            onRemoveDua={handleRemoveDua}
+            onAddCustomCategory={handleAddCustomDuaCategory}
+            onRemoveCustomCategory={handleRemoveCustomDuaCategory}
+            onOpenContext={handleOpenContext}
+            onOpenTafsir={handleOpenTafsir}
+          />
+        )}
+
+        {activeTab === 'tafsir' && (
+          <TafsirView
+            source={tafsirSource}
+            edition={edition}
+            elmaliliTarget={elmaliliTarget}
+            ibnKathirTarget={tafsirTarget}
+            onSelectSource={handleSelectTafsirSource}
+            onChangeElmaliliTarget={setElmaliliTarget}
+            onChangeIbnKathirTarget={setTafsirTarget}
+          />
+        )}
+
+        {activeTab === 'concepts' && (
+          <>
+            <ConceptsGallery
+              standalone
+              onSelectWord={(word, targetScope) =>
+                runSearch(word, { scope: targetScope ?? 'auto' })
+              }
+            />
+            <SearchTagCloud
+              queries={recentQueries}
+              onSelectWord={(word) => runSearch(word)}
+              onClearHistory={handleClearRecentQueries}
+            />
+          </>
+        )}
+
+        {activeTab === 'saved' && (
+          <SavedVersesView
+            savedVerses={savedVerses}
+            audio={audio}
+            onRemove={(key) =>
+              setSavedVerses((prev) => prev.filter((item) => item.key !== key))
+            }
+            onOpenContext={handleOpenContext}
+            onGoSearch={() => setActiveTab('search')}
+          />
+        )}
+
+        {activeTab === 'search' && (
+          <>
+            <section
+              className={`max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 transition-all ${
+                submittedQuery ? 'pt-8 pb-6' : 'pt-12 sm:pt-16 pb-10'
+              }`}
+            >
+              <div className={submittedQuery ? 'max-w-4xl' : 'max-w-3xl mx-auto text-center'}>
+                {!submittedQuery && (
+                  <>
+                    <p className="text-xs font-medium tracking-wider uppercase text-[#7A7368]">
+                      114 Sure · 6.236 Ayet · 4 Türkçe Meal ve Arapça Metin
+                    </p>
+                    <h1 className="mt-3 font-serif text-4xl sm:text-5xl font-semibold tracking-tight text-[#1B1917] leading-[1.12] [text-wrap:balance]">
+                      Kur’an-ı Kerim’de Kelime ve Kavram Ara
+                    </h1>
+                    <p className="mt-3.5 text-sm sm:text-base text-[#57524A] leading-relaxed max-w-2xl mx-auto">
+                      Aradığınız Türkçe veya Arapça kelimeyi yazın; geçtiği tüm ayetleri, sure dağılımını ve dört farklı mealdeki karşılığını anında görün.
+                    </p>
+                  </>
+                )}
+
+                <form
+                  onSubmit={handleFormSubmit}
+                  role="search"
+                  className={submittedQuery ? '' : 'mt-8'}
+                >
+                  <div className="flex items-stretch bg-white border border-[#D4CDBE] focus-within:border-[#164E3B] focus-within:ring-2 focus-within:ring-[#164E3B]/20 rounded-xl p-1.5 shadow-[0_2px_10px_rgba(27,25,23,0.04)] transition-all">
+                    <div className="flex items-center pl-3 pr-2 text-[#7A7368]">
+                      <Search className="w-5 h-5" />
+                    </div>
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={inputValue}
+                      onChange={(e) => setInputValue(e.target.value)}
+                      placeholder="Bir kelime yazın… örn. sabır, rahmet, kalp, adalet veya صبر"
+                      aria-label="Kur’an’da aranacak kelime"
+                      className="flex-1 min-w-0 bg-transparent py-2.5 px-1 text-base text-[#1B1917] placeholder:text-[#968E82] focus:outline-none"
+                    />
+                    {inputValue && (
+                      <button
+                        type="button"
+                        onClick={handleClearSearch}
+                        aria-label="Aramayı temizle"
+                        className="inline-flex items-center justify-center w-10 text-[#7A7368] hover:text-[#1B1917] cursor-pointer shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="px-5 sm:px-6 py-2.5 text-sm font-medium text-white bg-[#164E3B] hover:bg-[#113D2E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-[#164E3B]"
+                    >
+                      Ara
+                    </button>
+                  </div>
+
+                  <div
+                    className={`mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 text-xs ${
+                      submittedQuery ? 'justify-start' : 'justify-center'
+                    }`}
+                  >
+                    <div
+                      role="group"
+                      aria-label="Eşleşme biçimi"
+                      className="inline-flex items-center p-0.5 bg-[#EFECE4] rounded-lg"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('stem');
+                          setPage(1);
+                        }}
+                        className={`px-3 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          mode === 'stem'
+                            ? 'bg-white text-[#1B1917] shadow-xs'
+                            : 'text-[#57524A] hover:text-[#1B1917]'
+                        }`}
+                      >
+                        Kök / İçeren
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('exact');
+                          setPage(1);
+                        }}
+                        className={`px-3 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          mode === 'exact'
+                            ? 'bg-white text-[#1B1917] shadow-xs'
+                            : 'text-[#57524A] hover:text-[#1B1917]'
+                        }`}
+                      >
+                        Tam Kelime
+                      </button>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Arama alanı"
+                      className="inline-flex items-center p-0.5 bg-[#EFECE4] rounded-lg"
+                    >
+                      {(
+                        [
+                          { id: 'auto', label: 'Otomatik' },
+                          { id: 'tr', label: 'Türkçe Meal' },
+                          { id: 'ar', label: 'Arapça' },
+                          { id: 'translit', label: 'Okunuş' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setScope(opt.id);
+                            if (opt.id === 'translit') setShowTransliteration(true);
+                            if (opt.id === 'ar') setShowArabic(true);
+                            setPage(1);
+                          }}
+                          className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            scope === opt.id
+                              ? 'bg-white text-[#1B1917] shadow-xs'
+                              : 'text-[#57524A] hover:text-[#1B1917]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="inline-flex items-center gap-2">
+                      <label htmlFor="meal-select" className="text-[#7A7368] font-medium">
+                        Meal:
+                      </label>
+                      <select
+                        id="meal-select"
+                        value={edition}
+                        onChange={(e) => {
+                          setEdition(e.target.value as EditionId);
+                          setPage(1);
+                        }}
+                        className="bg-white border border-[#DCD6C8] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#1B1917] focus:outline-none focus:ring-2 focus:ring-[#164E3B] cursor-pointer"
+                      >
+                        {EDITIONS.map((ed) => (
+                          <option key={ed.id} value={ed.id}>
+                            {ed.shortName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </form>
+
+                {!submittedQuery && (
+                  <div className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs sm:text-[13px] text-[#7A7368]">
+                    <span>Örnek aramalar:</span>
+                    {QUICK_WORDS.map((word, idx) => (
+                      <span key={word} className="inline-flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => runSearch(word, { scope: 'tr' })}
+                          className="text-[#292524] hover:text-[#164E3B] underline decoration-[#D4CDBE] underline-offset-4 hover:decoration-[#164E3B] transition-colors cursor-pointer"
+                        >
+                          {word}
+                        </button>
+                        {idx < QUICK_WORDS.length - 1 && (
+                          <span aria-hidden="true" className="text-[#C7BFAE]">
+                            ·
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {!submittedQuery && recentQueries.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[#7A7368]">
+                    <span>Son aramalarınız:</span>
+                    {recentQueries.slice(0, 6).map((item, idx, arr) => (
+                      <span key={item.term} className="inline-flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => runSearch(item.term)}
+                          className="text-[#57524A] hover:text-[#164E3B] transition-colors cursor-pointer"
+                        >
+                          {item.term}
+                        </button>
+                        {idx < arr.length - 1 && (
+                          <span aria-hidden="true" className="text-[#C7BFAE]">
+                            ·
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {!submittedQuery && (
+              <>
+                <ConceptsGallery
+                  onSelectWord={(word, targetScope) =>
+                    runSearch(word, { scope: targetScope ?? 'auto' })
+                  }
+                />
+                <SearchTagCloud
+                  queries={recentQueries}
+                  onSelectWord={(word) => runSearch(word)}
+                  onClearHistory={handleClearRecentQueries}
+                />
+              </>
+            )}
+
+            {submittedQuery && (
+              <section
+                ref={resultsTopRef}
+                className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pb-16"
+              >
+                <div className="pt-4 pb-5 border-t border-b border-[#E4DFD3] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    {loading && !searchData ? (
+                      <div className="flex items-center gap-2 text-sm text-[#57524A]">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#164E3B]" />
+                        <span>“{submittedQuery}” Kur’an’da taranıyor…</span>
+                      </div>
+                    ) : searchData ? (
+                      <div className="space-y-1">
+                        <p className="text-sm sm:text-[15px] text-[#1B1917] tabular-nums">
+                          <span className="font-semibold">“{searchData.query}”</span> için{' '}
+                          {activeSurahMeta ? (
+                            <>
+                              <span className="font-semibold">{activeSurahMeta.turkishName} Suresi’nde</span>{' '}
+                              <span className="font-semibold text-[#164E3B]">
+                                {searchData.totalAyahs.toLocaleString('tr-TR')} ayette
+                              </span>{' '}
+                              toplam{' '}
+                              <span className="font-semibold">
+                                {searchData.totalOccurrences.toLocaleString('tr-TR')} eşleşme
+                              </span>
+                              {searchData.surahCount > 1 && (
+                                <span className="text-[#57524A]">
+                                  {' '}
+                                  · genel toplamda {searchData.surahCount} surede
+                                </span>
+                              )}
+                            </>
+                          ) : juzFilter !== null ? (
+                            <>
+                              <span className="font-semibold">{juzFilter}. Cüz’de</span>{' '}
+                              <span className="font-semibold text-[#164E3B]">
+                                {searchData.totalAyahs.toLocaleString('tr-TR')} ayette
+                              </span>{' '}
+                              toplam{' '}
+                              <span className="font-semibold">
+                                {searchData.totalOccurrences.toLocaleString('tr-TR')} eşleşme
+                              </span>
+                              {searchData.surahCount > 0 && (
+                                <span className="text-[#57524A]">
+                                  {' '}
+                                  · genel toplamda {searchData.surahCount} surede
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-semibold text-[#164E3B]">
+                                {searchData.totalAyahs.toLocaleString('tr-TR')} ayette
+                              </span>{' '}
+                              toplam{' '}
+                              <span className="font-semibold">
+                                {searchData.totalOccurrences.toLocaleString('tr-TR')} eşleşme
+                              </span>
+                              {searchData.surahCount > 0 && (
+                                <span className="text-[#57524A]">
+                                  {' '}
+                                  · {searchData.surahCount} surede geçiyor
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#7A7368]">
+                          <span>
+                            Arama alanı:{' '}
+                            {searchData.detectedScope === 'ar'
+                              ? 'Arapça Metin'
+                              : searchData.detectedScope === 'translit'
+                              ? 'Okunuş'
+                              : EDITIONS.find((e) => e.id === searchData.edition)?.shortName}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {searchData.mode === 'exact' ? 'Tam kelime' : 'Kök ve türevler'}
+                          </span>
+                          {activeSurahMeta && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[#164E3B] font-medium">
+                                Yalnızca {activeSurahMeta.turkishName} Suresi
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSurahFilter(null);
+                                  setPage(1);
+                                }}
+                                className="underline text-[#57524A] hover:text-[#1B1917] cursor-pointer ml-1"
+                              >
+                                (Kaldır)
+                              </button>
+                            </>
+                          )}
+                          {juzFilter !== null && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[#164E3B] font-medium tabular-nums">
+                                Yalnızca {juzFilter}. Cüz
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setJuzFilter(null);
+                                  setPage(1);
+                                }}
+                                className="underline text-[#57524A] hover:text-[#1B1917] cursor-pointer ml-1"
+                              >
+                                (Kaldır)
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-xs shrink-0">
+                    <div
+                      role="group"
+                      aria-label="Mekki veya Medeni filtresi"
+                      className="inline-flex items-center p-0.5 bg-[#EFECE4] rounded-lg"
+                    >
+                      {(['all', 'Mekki', 'Medeni'] as const).map((rev) => (
+                        <button
+                          key={rev}
+                          type="button"
+                          onClick={() => {
+                            setRevelation(rev);
+                            setSurahFilter(null);
+                            setJuzFilter(null);
+                            setPage(1);
+                          }}
+                          className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            revelation === rev
+                              ? 'bg-white text-[#1B1917] shadow-xs'
+                              : 'text-[#57524A] hover:text-[#1B1917]'
+                          }`}
+                        >
+                          {rev === 'all' ? 'Tümü' : rev}
+                        </button>
+                      ))}
+                    </div>
+
+                    <select
+                      aria-label="Sıralama"
+                      value={sort}
+                      onChange={(e) => {
+                        setSort(e.target.value as SortOrder);
+                        setPage(1);
+                      }}
+                      className="bg-white border border-[#DCD6C8] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#1B1917] focus:outline-none focus:ring-2 focus:ring-[#164E3B] cursor-pointer"
+                    >
+                      <option value="mushaf">Mushaf sırası</option>
+                      <option value="surahFreq">En çok geçen sure</option>
+                      <option value="shortest">En kısa ayet</option>
+                    </select>
+
+                    <label className="inline-flex items-center gap-1.5 text-[#57524A] cursor-pointer select-none whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={showArabic}
+                        onChange={(e) => setShowArabic(e.target.checked)}
+                        className="accent-[#164E3B] rounded"
+                      />
+                      <span>Arapça</span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1.5 text-[#57524A] cursor-pointer select-none whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={showTransliteration}
+                        onChange={(e) => setShowTransliteration(e.target.checked)}
+                        className="accent-[#164E3B] rounded"
+                      />
+                      <span>Okunuş</span>
+                    </label>
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="mt-8 bg-white border border-[#E6C5BC] rounded-xl p-6 text-center">
+                    <p className="text-sm font-medium text-[#9A3412]">{error}</p>
+                    <button
+                      type="button"
+                      onClick={() => runSearch(submittedQuery, { resetFilters: false })}
+                      className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#164E3B] hover:bg-[#113D2E] rounded-lg cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Tekrar Dene</span>
+                    </button>
+                  </div>
+                )}
+
+                {loading && !searchData && !error && (
+                  <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+                    <div className="lg:col-span-8 space-y-4">
+                      {[1, 2, 3].map((n) => (
+                        <div
+                          key={n}
+                          className="bg-white border border-[#E4DFD3] rounded-xl p-6 animate-pulse"
+                        >
+                          <div className="h-3.5 w-48 bg-[#EFECE4] rounded" />
+                          <div className="mt-6 h-7 w-3/4 ml-auto bg-[#EFECE4] rounded" />
+                          <div className="mt-4 h-4 w-full bg-[#EFECE4] rounded" />
+                          <div className="mt-2 h-4 w-5/6 bg-[#EFECE4] rounded" />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="lg:col-span-4 space-y-4">
+                      <div className="h-52 bg-[#EFECE4]/60 rounded-xl animate-pulse" />
+                    </div>
+                  </div>
+                )}
+
+                {!loading && !error && searchData && searchData.totalAyahs === 0 && (
+                  <div className="mt-10 bg-white border border-[#E4DFD3] rounded-xl p-8 sm:p-10 text-center max-w-2xl mx-auto">
+                    <h2 className="font-serif text-2xl font-semibold text-[#1B1917]">
+                      “{searchData.query}” için eşleşen ayet bulunamadı
+                    </h2>
+                    <p className="mt-2.5 text-sm text-[#57524A] leading-relaxed">
+                      Seçili mealde bu kelime farklı bir eş anlamlıyla çevrilmiş olabilir veya yalnızca tam kelime eşleşmesi açık olabilir.
+                    </p>
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                      {mode === 'exact' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode('stem');
+                            setPage(1);
+                          }}
+                          className="px-4 py-2 text-xs font-medium text-white bg-[#164E3B] hover:bg-[#113D2E] rounded-lg cursor-pointer"
+                        >
+                          Kök / İçeren aramayı dene
+                        </button>
+                      )}
+                      {edition !== 'tr.yazir' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEdition('tr.yazir');
+                            setPage(1);
+                          }}
+                          className="px-4 py-2 text-xs font-medium text-[#1B1917] bg-[#EFECE4] hover:bg-[#E4DFD3] rounded-lg cursor-pointer"
+                        >
+                          Elmalılı mealinde ara
+                        </button>
+                      )}
+                      {(surahFilter !== null || juzFilter !== null || revelation !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSurahFilter(null);
+                            setJuzFilter(null);
+                            setRevelation('all');
+                            setPage(1);
+                          }}
+                          className="px-4 py-2 text-xs font-medium text-[#1B1917] bg-[#EFECE4] hover:bg-[#E4DFD3] rounded-lg cursor-pointer"
+                        >
+                          Filtreleri sıfırla
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {!error && searchData && searchData.totalAyahs > 0 && (
+                  <div
+                    className={`mt-7 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start transition-opacity duration-150 ${
+                      loading ? 'opacity-60' : 'opacity-100'
+                    }`}
+                  >
+                    <div className="lg:col-span-8 space-y-4">
+                      {searchData.results.map((verse) => (
+                        <VerseCard
+                          key={verse.globalNumber}
+                          verse={verse}
+                          query={searchData.query}
+                          detectedScope={searchData.detectedScope}
+                          mode={searchData.mode}
+                          edition={searchData.edition}
+                          showArabic={showArabic}
+                          showTransliteration={showTransliteration}
+                          isSaved={savedKeys.has(`${verse.surahNumber}:${verse.ayahNumber}`)}
+                          isDua={duaKeys.has(`${verse.surahNumber}:${verse.ayahNumber}`)}
+                          audio={audio}
+                          onToggleSave={handleToggleSave}
+                          onToggleDua={handleToggleDua}
+                          onOpenContext={handleOpenContext}
+                          onOpenTafsir={handleOpenTafsir}
+                        />
+                      ))}
+
+                      {totalPages > 1 && (
+                        <nav
+                          aria-label="Sayfalama"
+                          className="pt-4 flex items-center justify-between gap-4 border-t border-[#E4DFD3]"
+                        >
+                          <button
+                            type="button"
+                            disabled={page <= 1}
+                            onClick={() => handlePageChange(page - 1)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-white border border-[#DCD6C8] text-[#1B1917] rounded-lg hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                            <span>Önceki sayfa</span>
+                          </button>
+
+                          <span className="text-xs sm:text-sm text-[#57524A] tabular-nums">
+                            Sayfa <strong className="text-[#1B1917]">{page}</strong> / {totalPages}
+                          </span>
+
+                          <button
+                            type="button"
+                            disabled={page >= totalPages}
+                            onClick={() => handlePageChange(page + 1)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-white border border-[#DCD6C8] text-[#1B1917] rounded-lg hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <span>Sonraki sayfa</span>
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </nav>
+                      )}
+                    </div>
+
+                    <div className="lg:col-span-4">
+                      <ConcordanceSidebar
+                        data={searchData}
+                        selectedSurah={surahFilter}
+                        selectedJuz={juzFilter}
+                        onSelectSurah={(surahNum) => {
+                          setSurahFilter(surahNum);
+                          if (surahNum !== null) setJuzFilter(null);
+                          setPage(1);
+                        }}
+                        onSelectJuz={(juzNum) => {
+                          setJuzFilter(juzNum);
+                          if (juzNum !== null) setSurahFilter(null);
+                          setPage(1);
+                        }}
+                        onSearchForm={(form) =>
+                          runSearch(form, {
+                            scope: searchData.detectedScope,
+                            mode: 'exact',
+                            resetFilters: false,
+                          })
+                        }
+                        onSearchWord={(word) =>
+                          runSearch(word, {
+                            scope: searchData.detectedScope === 'ar' ? 'ar' : 'tr',
+                            mode: 'stem',
+                            resetFilters: true,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </main>
+
+      <footer className="border-t border-[#E4DFD3] bg-[#F4F1EA]">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#7A7368]">
+          <p>
+            Kur’an Fihristi · Diyanet İşleri, Diyanet Vakfı, Elmalılı Hamdi Yazır ve Süleyman Ateş mealleri
+          </p>
+          <div className="flex flex-wrap items-center gap-4">
+            <span>Osmani hat Arapça metin · Mişari el-Afasi tilaveti</span>
+            <button
+              type="button"
+              onClick={() => setIsApiModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD6C8] bg-white px-2.5 py-1 text-xs font-medium text-[#1B1917] hover:bg-[#EFECE4] transition-colors cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#164E3B]" />
+              <span>API Anahtarı</span>
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  hasApiKey ? 'bg-emerald-600' : 'bg-stone-300'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <SurahReaderDrawer
+        surahNumber={drawerSurah}
+        highlightAyahNumber={drawerHighlightAyah}
+        edition={edition}
+        onEditionChange={(nextEdition) => setEdition(nextEdition)}
+        onNavigateSurah={(nextSurah) => {
+          setDrawerSurah(nextSurah);
+          setDrawerHighlightAyah(null);
+        }}
+        onClose={() => {
+          setDrawerSurah(null);
+          setDrawerHighlightAyah(null);
+        }}
+        audio={audio}
+        savedKeys={savedKeys}
+        duaKeys={duaKeys}
+        onToggleSave={handleToggleSave}
+        onToggleDua={handleToggleDua}
+        onOpenTafsir={handleOpenTafsir}
+      />
+
+      <ApiKeyModal
+        isOpen={isApiModalOpen}
+        onClose={() => setIsApiModalOpen(false)}
+        onSaved={() => setHasApiKey(Boolean(getSavedGeminiKey()))}
+      />
+    </div>
+  );
+}
