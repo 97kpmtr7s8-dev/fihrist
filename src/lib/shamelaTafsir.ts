@@ -1,213 +1,237 @@
-import {
-  IBN_KATHIR_BOOK_ID,
-  IBN_KATHIR_BY_SURAH,
-  IBN_KATHIR_MAX_PAGE,
-  findSurahNumberForShamelaPage,
-} from '../data/ibnKathirIndex.ts';
+import { IBN_KATHIR_BY_SURAH, IBN_KATHIR_MAX_PAGE } from '../data/ibnKathirIndex.ts';
 import { SURAH_BY_NUMBER } from '../data/surahs.ts';
 import { normalizeArabic } from './textSearch.ts';
-import type {
-  ShamelaTafsirPage,
-  TafsirParagraph,
-  TafsirRunKind,
-  TafsirTextRun,
-} from '../types.ts';
 
-interface CachedShamelaPage extends ShamelaTafsirPage {
-  rawPlainText: string;
+const SHAMELA_BOOK_ID = 8473;
+const SHAMELA_BASE_URL = `https://shamela.ws/book/${SHAMELA_BOOK_ID}`;
+
+export interface ShamelaParagraph {
+  id: string;
+  text: string;
+  isVerseQuote: boolean;
+  isHadith: boolean;
+  isHeading: boolean;
 }
 
-const MAX_CACHED_PAGES = 600;
-const pageCache = new Map<number, CachedShamelaPage>();
-const pageInflight = new Map<number, Promise<CachedShamelaPage>>();
-const ayahPageCache = new Map<string, number>();
-
-const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-
-function parseArabicIndicInt(str: string): number {
-  let out = '';
-  for (const ch of str) {
-    const idx = ARABIC_INDIC_DIGITS.indexOf(ch);
-    if (idx !== -1) {
-      out += String(idx);
-    } else if (ch >= '0' && ch <= '9') {
-      out += ch;
-    }
-  }
-  return out ? Number(out) : NaN;
+export interface ShamelaBookPage {
+  pageId: number;
+  volume: number;
+  bookPage: number;
+  surahNumber: number;
+  surahName: string;
+  partTitle: string;
+  paragraphs: ShamelaParagraph[];
+  rawText: string;
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&apos;/g, "'")
-    .replace(/&laquo;/g, '«')
-    .replace(/&raquo;/g, '»')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)));
+const pageCache = new Map<number, ShamelaBookPage>();
+const pageInflight = new Map<number, Promise<ShamelaBookPage>>();
+
+function decodeHtmlEntities(html: string): string {
+  return html
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#039;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
 
 function stripTags(html: string): string {
-  return decodeHtmlEntities(html.replace(/<[^>]+>/g, ''))
+  return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function splitQuranQuotes(text: string, fallbackKind: TafsirRunKind): TafsirTextRun[] {
-  if (!text) return [];
-  const runs: TafsirTextRun[] = [];
-  const regex = /(﴿[^﴾]+﴾)/g;
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      runs.push({ text: text.slice(lastIdx, match.index), kind: fallbackKind });
+function detectSurahFromPageId(pageId: number): { surahNumber: number; surahName: string } {
+  for (const [surahNumber, range] of IBN_KATHIR_BY_SURAH.entries()) {
+    if (pageId >= range.startPage && pageId <= range.endPage) {
+      const meta = SURAH_BY_NUMBER.get(surahNumber);
+      return {
+        surahNumber,
+        surahName: meta?.turkishName ?? `Sure ${surahNumber}`,
+      };
     }
-    runs.push({ text: match[1], kind: 'quran' });
-    lastIdx = match.index + match[0].length;
   }
-
-  if (lastIdx < text.length) {
-    runs.push({ text: text.slice(lastIdx), kind: fallbackKind });
-  }
-  return runs;
+  return { surahNumber: 1, surahName: 'Fâtiha' };
 }
 
-function parseParagraphRuns(paragraphHtml: string): TafsirTextRun[] {
-  // Remove anchor/copy buttons that Shamela embeds in every paragraph
-  const cleaned = paragraphHtml
-    .replace(/<a[^>]*class="[^"]*btn_tag[^"]*"[^>]*>[\s\S]*?<\/a>/gi, '')
-    .replace(/<span[^>]*class="[^"]*anchor[^"]*"[^>]*><\/span>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n');
+function parseShamelaHtml(pageId: number, html: string): ShamelaBookPage {
+  const { surahNumber, surahName } = detectSurahFromPageId(pageId);
 
-  const runs: TafsirTextRun[] = [];
-  const tagRegex = /<(\/?)span([^>]*)>/gi;
-  const kindStack: TafsirRunKind[] = ['text'];
-  let cursor = 0;
-  let m: RegExpExecArray | null;
+  const volMatch = html.match(/الجزء\s*[:：]?\s*(\d+)/) || html.match(/ج\s*(\d+)/);
+  const pageMatch = html.match(/الصفحة\s*[:：]?\s*(\d+)/) || html.match(/ص\s*(\d+)/);
+  const volume = volMatch ? Number(volMatch[1]) : Math.ceil(pageId / 500);
+  const bookPage = pageMatch ? Number(pageMatch[1]) : pageId;
 
-  while ((m = tagRegex.exec(cleaned)) !== null) {
-    if (m.index > cursor) {
-      const chunk = decodeHtmlEntities(cleaned.slice(cursor, m.index).replace(/<[^>]+>/g, ''));
-      if (chunk) {
-        const currentKind = kindStack[kindStack.length - 1];
-        runs.push(...splitQuranQuotes(chunk, currentKind));
-      }
-    }
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const partTitle = titleMatch ? stripTags(titleMatch[1]).replace(/\s*-\s*المكتبة الشاملة.*$/, '') : `İbn Kesîr Tefsiri — ${surahName}`;
 
-    const isClose = m[1] === '/';
-    const attrs = m[2] || '';
-    if (isClose) {
-      if (kindStack.length > 1) kindStack.pop();
-    } else {
-      const classMatch = attrs.match(/class="([^"]+)"/i);
-      const cls = classMatch ? classMatch[1] : '';
-      let nextKind: TafsirRunKind = kindStack[kindStack.length - 1];
-      if (/\bc4\b/.test(cls)) nextKind = 'heading';
-      else if (/\bc2\b/.test(cls)) nextKind = 'footnoteRef';
-      else if (/\bc1\b/.test(cls)) nextKind = 'hadith';
-      else if (/\bc5\b/.test(cls) || /\bspecial\b/.test(cls)) nextKind = 'emphasis';
-      kindStack.push(nextKind);
-    }
+  const nassMatch = html.match(/<div[^>]*class=["'][^"']*nass[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+  const bodyHtml = nassMatch ? nassMatch[1] : html;
 
-    cursor = m.index + m[0].length;
+  const rawBlocks = bodyHtml
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<\/h[1-6]>/gi, '\n')
+    .split(/\n+/)
+    .map((block) => stripTags(block))
+    .filter((line) => line.length > 1);
+
+  const paragraphs: ShamelaParagraph[] = rawBlocks.map((text, idx) => {
+    const isVerseQuote = /﴿[^﴾]+﴾/.test(text) || /\{[^}]+\}/.test(text);
+    const isHadith = /(?:حدثنا|أخبرنا|عن\s+أبي|قال\s+رسول\s+الله|صلى\s+الله\s+عليه\s+وسلم)/.test(text);
+    const isHeading = text.length < 90 && (text.startsWith('تفسير') || text.startsWith('سورة') || text.startsWith('فصل'));
+
+    return {
+      id: `ik-${pageId}-${idx}`,
+      text,
+      isVerseQuote,
+      isHadith,
+      isHeading,
+    };
+  });
+
+  if (paragraphs.length === 0) {
+    paragraphs.push({
+      id: `ik-${pageId}-empty`,
+      text: 'Bu sayfa için Şâmile metni ayrıştırılamadı.',
+      isVerseQuote: false,
+      isHadith: false,
+      isHeading: false,
+    });
   }
-
-  if (cursor < cleaned.length) {
-    const tail = decodeHtmlEntities(cleaned.slice(cursor).replace(/<[^>]+>/g, ''));
-    if (tail) {
-      runs.push(...splitQuranQuotes(tail, kindStack[kindStack.length - 1]));
-    }
-  }
-
-  // Merge adjacent runs of identical kind & trim outer whitespace cleanly
-  const merged: TafsirTextRun[] = [];
-  for (const run of runs) {
-    const normalizedText = run.text.replace(/[ \t]+/g, ' ');
-    if (!normalizedText) continue;
-    const prev = merged[merged.length - 1];
-    if (prev && prev.kind === run.kind) {
-      prev.text += normalizedText;
-    } else {
-      merged.push({ text: normalizedText, kind: run.kind });
-    }
-  }
-
-  return merged;
-}
-
-function parseShamelaPageHtml(pageId: number, html: string): CachedShamelaPage {
-  const nassOpenMatch = html.match(/<div[^>]+class="[^"]*nass[^"]*"[^>]*>/i);
-  let nassContent = '';
-  let printedPage = String(pageId);
-
-  if (nassOpenMatch && typeof nassOpenMatch.index === 'number') {
-    const openTag = nassOpenMatch[0];
-    const pageNumAttr = openTag.match(/data-page-num="([^"]+)"/i);
-    if (pageNumAttr) {
-      printedPage = pageNumAttr[1];
-    }
-    const startIdx = nassOpenMatch.index + openTag.length;
-    const endMarker = html.indexOf('<div id="appended_pages"', startIdx);
-    const slice = endMarker !== -1 ? html.slice(startIdx, endMarker) : html.slice(startIdx);
-    const closeDivIdx = slice.lastIndexOf('</div>');
-    nassContent = closeDivIdx !== -1 ? slice.slice(0, closeDivIdx) : slice;
-  }
-
-  const volumeMatch = html.match(/id="fld_part_bottom"[^>]*value="([^"]+)"/i);
-  const volume = volumeMatch ? volumeMatch[1] : '';
-
-  // Separate main body from footnotes (<hr><p class="hamesh">...</p>)
-  let bodyHtml = nassContent;
-  const footnotes: string[] = [];
-
-  const hameshMatch = nassContent.match(/<p[^>]+class="[^"]*hamesh[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
-  if (hameshMatch && typeof hameshMatch.index === 'number') {
-    bodyHtml = nassContent.slice(0, hameshMatch.index).replace(/<hr\s*\/?>\s*$/i, '');
-    const rawHamesh = hameshMatch[1];
-    for (const part of rawHamesh.split(/<br\s*\/?>/i)) {
-      const cleaned = stripTags(part);
-      if (cleaned) footnotes.push(cleaned);
-    }
-  }
-
-  const paragraphs: TafsirParagraph[] = [];
-  const pRegex = /<p[^>]*>([\s\S]*?)<\/p>/gi;
-  let pMatch: RegExpExecArray | null;
-  let pIdx = 0;
-
-  while ((pMatch = pRegex.exec(bodyHtml)) !== null) {
-    const runs = parseParagraphRuns(pMatch[1]);
-    const hasNonSpace = runs.some((r) => r.text.trim().length > 0);
-    if (hasNonSpace) {
-      paragraphs.push({
-        id: `p-${pageId}-${pIdx++}`,
-        runs,
-      });
-    }
-  }
-
-  const rawPlainText = paragraphs
-    .map((p) => p.runs.map((r) => r.text).join(''))
-    .join('\n');
-
-  const surahNumber = findSurahNumberForShamelaPage(pageId);
-  const surahMeta = surahNumber && surahNumber >= 1 ? SURAH_BY_NUMBER.get(surahNumber) : null;
-  const range = surahNumber !== null ? IBN_KATHIR_BY_SURAH.get(surahNumber) : null;
 
   return {
-    bookId: IBN_KATHIR_BOOK_ID,
     pageId,
-    maxPage: IBN_KATHIR_MAX_PAGE,
-    printedPage,
     volume,
+    bookPage,
     surahNumber,
-    surahName:
-      surahNumber === 0
-        ? 'Mukaddime (İbn Kesîr)'
-        : surahMeta
+    surahName,
+    partTitle,
+    paragraphs,
+    rawText: paragraphs.map((p) => p.text).join('\n\n'),
+  };
+}
+
+async function fetchWithCorsFallback(targetUrl: string): Promise<string> {
+  const candidates = [
+    targetUrl,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+    `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
+  ];
+
+  let lastError: unknown = null;
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (text && text.length > 200) {
+        return text;
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Şâmile sayfası alınamadı.');
+}
+
+export async function fetchShamelaIbnKathirPage(pageId: number): Promise<ShamelaBookPage> {
+  const safePage = Math.max(1, Math.min(IBN_KATHIR_MAX_PAGE, Math.floor(pageId)));
+  const cached = pageCache.get(safePage);
+  if (cached) return cached;
+
+  const inflight = pageInflight.get(safePage);
+  if (inflight) return inflight;
+
+  const loader = (async () => {
+    const html = await fetchWithCorsFallback(`${SHAMELA_BASE_URL}/${safePage}`);
+    const parsed = parseShamelaHtml(safePage, html);
+    pageCache.set(safePage, parsed);
+    return parsed;
+  })().finally(() => {
+    pageInflight.delete(safePage);
+  });
+
+  pageInflight.set(safePage, loader);
+  return loader;
+}
+
+export async function locateIbnKathirPageForAyah(
+  surahNumber: number,
+  ayahNumber: number,
+  surahAyahNormTexts: Map<number, string>
+): Promise<ShamelaBookPage> {
+  const range = IBN_KATHIR_BY_SURAH.get(surahNumber);
+  if (!range) {
+    return fetchShamelaIbnKathirPage(1);
+  }
+
+  const totalAyahsInSurah = SURAH_BY_NUMBER.get(surahNumber)?.ayahCount ?? 1;
+  const ratio = Math.max(0, Math.min(1, (ayahNumber - 1) / Math.max(1, totalAyahsInSurah)));
+  const span = Math.max(0, range.endPage - range.startPage);
+  const estimatedPage = Math.min(range.endPage, range.startPage + Math.floor(span * ratio));
+
+  const targetNorm = surahAyahNormTexts.get(ayahNumber) ?? '';
+  const targetSnippet = targetNorm.split(/\s+/).slice(0, 4).join(' ');
+
+  const candidatePages = Array.from(
+    new Set([
+      estimatedPage,
+      Math.max(range.startPage, estimatedPage - 1),
+      Math.min(range.endPage, estimatedPage + 1),
+    ])
+  );
+
+  for (const p of candidatePages) {
+    try {
+      const page = await fetchShamelaIbnKathirPage(p);
+      if (targetSnippet && normalizeArabic(page.rawText).includes(targetSnippet)) {
+        return page;
+      }
+    } catch {
+      // Sonraki adayı dene
+    }
+  }
+
+  return fetchShamelaIbnKathirPage(estimatedPage);
+}
+export function toPublicShamelaPage(
+  page: ShamelaBookPage,
+  extra?: {
+    requestedAyah?: number;
+    referenceVerse?: {
+      surahNumber: number;
+      ayahNumber: number;
+      turkishSurahName: string;
+      arabicText: string;
+      translationText: string;
+    };
+  }
+) {
+  const surahMeta = SURAH_BY_NUMBER.get(page.surahNumber);
+  const range = IBN_KATHIR_BY_SURAH.get(page.surahNumber);
+
+  return {
+    source: 'shamela.ws',
+    bookId: SHAMELA_BOOK_ID,
+    bookTitle: 'Tefsîru’l-Kur’âni’l-Azîm (İbn Kesîr)',
+    shamelaUrl: `${SHAMELA_BASE_URL}/${page.pageId}`,
+    pageId: page.pageId,
+    maxPageId: IBN_KATHIR_MAX_PAGE,
+    volume: page.volume,
+    bookPage: page.bookPage,
+    surahNumber: page.surahNumber,
+    surahName: surahMeta ? surahMeta.turkishName : page.surahName,
+    arabicSurahName: surahMeta ? surahMeta.arabicName : '',
+    surahStartPage: range ? range.startPage : page.pageId,
+    surahEndPage: range ? range.endPage : page.pageId,
+    partTitle: page.partTitle,
+    paragraphs: page.paragraphs,
+    ...extra,
+  };
+}
