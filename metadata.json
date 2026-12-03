@@ -1,0 +1,8 @@
+{
+  "name": "Kur'an Fihristi",
+  "description": "Kur'an-ı Kerim'de Türkçe meal, Arapça metin ve okunuş üzerinde anlık kelime ve kavram arama fihristi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
