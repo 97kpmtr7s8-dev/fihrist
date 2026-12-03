@@ -190,11 +190,7 @@ export async function fetchElmaliliSurah(
 
   const loader = (async () => {
     const url = `${ELMALILI_RAW_BASE}/${surahNumber}.md`;
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'KuranFihristi/1.0 (+https://kuranfihristi.app)',
-      },
-    });
+    const res = await fetch(url);
     if (!res.ok) {
       throw new Error(`Elmalılı tefsiri alınamadı (Sure ${surahNumber}: HTTP ${res.status})`);
     }
