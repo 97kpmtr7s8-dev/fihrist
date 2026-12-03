@@ -271,7 +271,6 @@ export default function App() {
 
     return () => controller.abort();
   }, [submittedQuery, edition, scope, mode, revelation, surahFilter, juzFilter, sort, page]);
-
   const recordRecentQuery = useCallback((word: string) => {
     const cleaned = word.trim();
     if (!cleaned) return;
@@ -427,6 +426,45 @@ export default function App() {
 
   const handleRemoveDua = useCallback((key: string) => {
     setBookmarkedDuas((prev) => prev.filter((item) => item.key !== key));
+  }, []);
+
+  const handleAddCustomDuaCategory = useCallback((name: string) => {
+    const cleaned = name.trim();
+    if (!cleaned) return;
+    setCustomDuaCategories((prev) => {
+      if (
+        DEFAULT_DUA_CATEGORIES.includes(cleaned) ||
+        prev.includes(cleaned)
+      ) {
+        return prev;
+      }
+      return [...prev, cleaned];
+    });
+  }, []);
+
+  const handleRemoveCustomDuaCategory = useCallback((name: string) => {
+    setCustomDuaCategories((prev) => prev.filter((cat) => cat !== name));
+  }, []);
+
+  const handleOpenContext = useCallback((surahNumber: number, ayahNumber: number) => {
+    setDrawerSurah(surahNumber);
+    setDrawerHighlightAyah(ayahNumber);
+  }, []);
+
+  const handleOpenSurah = useCallback((surahNumber: number) => {
+    setDrawerSurah(surahNumber);
+    setDrawerHighlightAyah(null);
+  }, []);
+
+  const handleOpenTafsir = useCallback((surahNumber: number, ayahNumber: number) => {
+    setDrawerSurah(null);
+    setDrawerHighlightAyah(null);
+    setElmaliliTarget({ type: 'ayah', surahNumber, ayahNumber });
+    setTafsirTarget({ type: 'ayah', surahNumber, ayahNumber });
+    setActiveTab('tafsir');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleSelectTafsirSource = useCallback(
     (nextSource: TafsirSource) => {
       if (nextSource === tafsirSource) return;
@@ -735,7 +773,6 @@ export default function App() {
     drawerSurah,
     drawerHighlightAyah,
   ]);
-
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F6F1] text-[#1B1917]">
       <TopBar
