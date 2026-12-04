@@ -4,11 +4,13 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  KeyRound,
   Languages,
   Loader2,
   RotateCcw,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   IBN_KATHIR_BOOK_ID,
@@ -23,7 +25,11 @@ import {
   fetchIbnKathirBySurah,
   fetchIbnKathirPageById,
 } from '../lib/shamelaClient.ts';
-import { askGemini } from '../lib/geminiClient.ts';
+import {
+  askGemini,
+  getSavedGeminiKey,
+  saveGeminiKey,
+} from '../lib/geminiClient.ts';
 import type { EditionId, ShamelaTafsirPage, TafsirTextRun } from '../types.ts';
 
 export type TafsirTarget =
@@ -91,6 +97,11 @@ export function IbnKathirView({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  // Otomatik açılan API Anahtarı Penceresi durumu
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+  const [pendingMode, setPendingMode] = useState<'translate' | 'summarize' | null>(null);
+
   const [tocSearch, setTocSearch] = useState('');
   const [jumpSurah, setJumpSurah] = useState<number>(
     target.type === 'ayah' || target.type === 'surah'
@@ -144,7 +155,7 @@ export function IbnKathirView({
     return () => controller.abort();
   }, [target, edition]);
 
-  const handleRunGemini = async (mode: 'translate' | 'summarize') => {
+  const executeGemini = async (mode: 'translate' | 'summarize') => {
     if (!pageData || pageData.paragraphs.length === 0) return;
     const rawArabic = pageData.paragraphs
       .map((p) => p.runs.map((r) => r.text).join(''))
@@ -163,13 +174,38 @@ export function IbnKathirView({
       const reply = await askGemini(prompt);
       setAiResult(reply);
     } catch (err) {
-      setAiError(
-        err instanceof Error
-          ? err.message
-          : 'Gemini yanıtı alınamadı. Alt kısımdaki "API Anahtarı" düğmesinden anahtarınızı kontrol edin.'
-      );
+      const msg = err instanceof Error ? err.message : 'Gemini yanıtı alınamadı.';
+      setAiError(msg);
+      if (msg.includes('API anahtar') || msg.includes('API key')) {
+        setPendingMode(mode);
+        setKeyInput(getSavedGeminiKey());
+        setKeyModalOpen(true);
+      }
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleRunGemini = (mode: 'translate' | 'summarize') => {
+    if (!getSavedGeminiKey()) {
+      setPendingMode(mode);
+      setKeyInput('');
+      setKeyModalOpen(true);
+      return;
+    }
+    void executeGemini(mode);
+  };
+
+  const handleSaveKeyAndContinue = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = keyInput.trim();
+    if (!trimmed) return;
+    saveGeminiKey(trimmed);
+    setKeyModalOpen(false);
+    if (pendingMode) {
+      const modeToRun = pendingMode;
+      setPendingMode(null);
+      void executeGemini(modeToRun);
     }
   };
 
@@ -229,6 +265,83 @@ export function IbnKathirView({
           : 'max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12'
       }
     >
+      {/* Otomatik Açılan Gemini API Anahtarı Penceresi */}
+      {keyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-[#E4DFD3] p-6 shadow-xl">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EFECE4]">
+              <div className="flex items-center gap-2 text-[#164E3B]">
+                <KeyRound className="w-4 h-4" />
+                <h3 className="font-serif text-lg font-semibold text-[#1B1917]">
+                  Gemini API Anahtarı
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKeyModalOpen(false)}
+                className="p-1 text-[#7A7368] hover:text-[#1B1917] rounded-lg cursor-pointer"
+                aria-label="Kapat"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveKeyAndContinue} className="mt-4 space-y-4">
+              <p className="text-xs leading-relaxed text-[#57524A]">
+                Arapça tefsir metnini Türkçeye çevirmek veya özetlemek için kendi Google AI Studio anahtarınızı girin. Anahtarınız yalnızca sizin tarayıcınızda saklanır.
+              </p>
+
+              <div>
+                <label
+                  htmlFor="inline-gemini-key"
+                  className="block text-xs font-medium text-[#1B1917] mb-1.5"
+                >
+                  API Anahtarı (AIza...)
+                </label>
+                <input
+                  id="inline-gemini-key"
+                  type="password"
+                  required
+                  autoFocus
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="w-full bg-[#F8F6F1] border border-[#DCD6C8] rounded-lg px-3 py-2 text-xs text-[#1B1917] focus:outline-none focus:ring-2 focus:ring-[#164E3B]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#164E3B] hover:underline"
+                >
+                  <span>Ücretsiz anahtar al</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setKeyModalOpen(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-[#57524A] hover:text-[#1B1917] rounded-lg cursor-pointer"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 text-xs font-medium text-white bg-[#164E3B] hover:bg-[#113D2E] rounded-lg transition-colors cursor-pointer"
+                  >
+                    Kaydet ve Devam Et
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <div className="pb-6 border-b border-[#E4DFD3] flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium tracking-wider uppercase text-[#7A7368] tabular-nums">
@@ -486,6 +599,19 @@ export function IbnKathirView({
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Özetle</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingMode(null);
+                      setKeyInput(getSavedGeminiKey());
+                      setKeyModalOpen(true);
+                    }}
+                    title="Gemini API Anahtarını Düzenle"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-[#F8F6F1] border border-[#DCD6C8] text-[#57524A] rounded-lg hover:bg-[#EFECE4] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>API</span>
+                  </button>
 
                   <button
                     type="button"
@@ -508,7 +634,6 @@ export function IbnKathirView({
                 </div>
               </div>
 
-              {/* Gemini Çeviri / Özet Paneli */}
               {(aiLoading || aiError || aiResult) && (
                 <div className="mt-5 rounded-xl border border-[#C6DDD1] bg-[#F4F8F6] p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#DCEAE3]">
@@ -538,7 +663,19 @@ export function IbnKathirView({
                   )}
 
                   {aiError && (
-                    <p className="mt-2.5 text-xs text-[#9A3412]">{aiError}</p>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-[#9A3412]">{aiError}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKeyInput(getSavedGeminiKey());
+                          setKeyModalOpen(true);
+                        }}
+                        className="text-xs font-medium text-[#164E3B] underline cursor-pointer"
+                      >
+                        API Anahtarını Gir
+                      </button>
+                    </div>
                   )}
 
                   {aiResult && !aiLoading && (
@@ -549,7 +686,6 @@ export function IbnKathirView({
                 </div>
               )}
 
-              {/* Arabic Tafsir Body */}
               <div
                 dir="rtl"
                 lang="ar"
