@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
+  BookOpenCheck,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  KeyRound,
   Loader2,
   RotateCcw,
   Search,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { SURAHS, SURAH_BY_NUMBER } from '../data/surahs.ts';
 import { foldTurkish } from '../lib/textSearch.ts';
+import {
+  askGemini,
+  getSavedGeminiKey,
+  saveGeminiKey,
+} from '../lib/geminiClient.ts';
 import type { EditionId, ElmaliliTafsirPage } from '../types.ts';
 
 export type ElmaliliTarget =
@@ -31,6 +40,17 @@ export function ElmaliliView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Gemini AI Sadeleştirme / Özet durumu
+  const [aiResult, setAiResult] = useState<string | null>(null);
+  const [aiMode, setAiMode] = useState<'simplify' | 'summarize' | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  // Otomatik açılan API Anahtarı Penceresi durumu
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+  const [pendingMode, setPendingMode] = useState<'simplify' | 'summarize' | null>(null);
+
   const [tocSearch, setTocSearch] = useState('');
   const [jumpSurah, setJumpSurah] = useState<number>(Math.max(1, target.surahNumber));
   const [jumpAyah, setJumpAyah] = useState<string>(
@@ -47,6 +67,9 @@ export function ElmaliliView({
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setAiResult(null);
+    setAiError(null);
+    setAiMode(null);
 
     const safeSurah = Math.max(1, Math.min(114, target.surahNumber || 1));
     const url =
@@ -90,6 +113,58 @@ export function ElmaliliView({
       matchedParaRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [loading, pageData?.matchedParagraphId, pageData?.page]);
+
+  const executeGemini = async (mode: 'simplify' | 'summarize') => {
+    if (!pageData || pageData.paragraphs.length === 0) return;
+    const rawText = pageData.paragraphs.map((p) => p.text).join('\n\n');
+
+    setAiLoading(true);
+    setAiError(null);
+    setAiMode(mode);
+
+    const prompt =
+      mode === 'simplify'
+        ? `Aşağıdaki Elmalılı Muhammed Hamdi Yazır tefsiri (Hak Dîni Kur'an Dili) metnini anlam kaybı olmadan, Osmanlıca kelimeleri ve terkipleri günümüz akıcı Türkçesine sadeleştirerek yeniden yaz. Klasik tefsir kavramlarını koru:\n\n${rawText}`
+        : `Aşağıdaki Elmalılı Muhammed Hamdi Yazır tefsiri (Hak Dîni Kur'an Dili) bölümünün ana fikrini, dilbilgisi ve kelâm vurgularını maddeler halinde anlaşılır bir günümüz Türkçesiyle özetle:\n\n${rawText}`;
+
+    try {
+      const reply = await askGemini(prompt);
+      setAiResult(reply);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gemini yanıtı alınamadı.';
+      setAiError(msg);
+      if (msg.includes('API anahtar') || msg.includes('API key')) {
+        setPendingMode(mode);
+        setKeyInput(getSavedGeminiKey());
+        setKeyModalOpen(true);
+      }
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleRunGemini = (mode: 'simplify' | 'summarize') => {
+    if (!getSavedGeminiKey()) {
+      setPendingMode(mode);
+      setKeyInput('');
+      setKeyModalOpen(true);
+      return;
+    }
+    void executeGemini(mode);
+  };
+
+  const handleSaveKeyAndContinue = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = keyInput.trim();
+    if (!trimmed) return;
+    saveGeminiKey(trimmed);
+    setKeyModalOpen(false);
+    if (pendingMode) {
+      const modeToRun = pendingMode;
+      setPendingMode(null);
+      void executeGemini(modeToRun);
+    }
+  };
 
   const filteredSurahs = useMemo(() => {
     const q = foldTurkish(tocSearch.trim());
@@ -142,6 +217,83 @@ export function ElmaliliView({
 
   return (
     <div>
+      {/* Otomatik Açılan Gemini API Anahtarı Penceresi */}
+      {keyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-[#E4DFD3] p-6 shadow-xl">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EFECE4]">
+              <div className="flex items-center gap-2 text-[#164E3B]">
+                <KeyRound className="w-4 h-4" />
+                <h3 className="font-serif text-lg font-semibold text-[#1B1917]">
+                  Gemini API Anahtarı
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKeyModalOpen(false)}
+                className="p-1 text-[#7A7368] hover:text-[#1B1917] rounded-lg cursor-pointer"
+                aria-label="Kapat"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveKeyAndContinue} className="mt-4 space-y-4">
+              <p className="text-xs leading-relaxed text-[#57524A]">
+                Elmalılı tefsiri metnini günümüz Türkçesine sadeleştirmek veya özetlemek için kendi Google AI Studio anahtarınızı girin. Anahtarınız yalnızca sizin tarayıcınızda saklanır.
+              </p>
+
+              <div>
+                <label
+                  htmlFor="elmalili-gemini-key"
+                  className="block text-xs font-medium text-[#1B1917] mb-1.5"
+                >
+                  API Anahtarı (AIza...)
+                </label>
+                <input
+                  id="elmalili-gemini-key"
+                  type="password"
+                  required
+                  autoFocus
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="w-full bg-[#F8F6F1] border border-[#DCD6C8] rounded-lg px-3 py-2 text-xs text-[#1B1917] focus:outline-none focus:ring-2 focus:ring-[#164E3B]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#164E3B] hover:underline"
+                >
+                  <span>Ücretsiz anahtar al</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setKeyModalOpen(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-[#57524A] hover:text-[#1B1917] rounded-lg cursor-pointer"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 text-xs font-medium text-white bg-[#164E3B] hover:bg-[#113D2E] rounded-lg transition-colors cursor-pointer"
+                  >
+                    Kaydet ve Devam Et
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Edition Metadata & Direct Page Jump Strip */}
       <div className="pb-6 border-b border-[#E4DFD3] flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
@@ -307,211 +459,4 @@ export function ElmaliliView({
         <div ref={contentTopRef} className="lg:col-span-8 space-y-5">
           {/* Reference Verse Banner (when opened from a specific Ayah) */}
           {pageData?.referenceVerse && (
-            <div className="bg-[#FBF8F0] border border-[#DFD4B8] rounded-xl p-5 sm:p-6">
-              <p className="text-xs font-medium text-[#7A7368] tabular-nums">
-                Seçili Ayet · {pageData.referenceVerse.turkishSurahName} Suresi,{' '}
-                {pageData.referenceVerse.ayahNumber}. Ayet (
-                {pageData.referenceVerse.surahNumber}:{pageData.referenceVerse.ayahNumber})
-              </p>
-              <p
-                dir="rtl"
-                lang="ar"
-                className="font-arabic text-2xl leading-[2.1] text-[#1B1917] text-right mt-3"
-              >
-                {pageData.referenceVerse.arabicText}
-              </p>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#292524] max-w-[68ch]">
-                {pageData.referenceVerse.translationText}
-              </p>
-            </div>
-          )}
-
-          {/* Error State */}
-          {error && (
-            <div className="bg-white border border-[#E6C5BC] rounded-xl p-8 text-center">
-              <p className="text-sm font-medium text-[#9A3412]">{error}</p>
-              <button
-                type="button"
-                onClick={() => onChangeTarget({ ...target })}
-                className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#164E3B] hover:bg-[#113D2E] rounded-lg cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Tekrar Dene</span>
-              </button>
-            </div>
-          )}
-
-          {/* Initial Loading Skeleton */}
-          {loading && !pageData && !error && (
-            <div className="bg-white border border-[#E4DFD3] rounded-xl p-6 sm:p-8 space-y-5">
-              <div className="flex items-center gap-2 text-sm text-[#57524A]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#164E3B]" />
-                <span>Elmalılı Hamdi Yazır tefsiri yükleniyor…</span>
-              </div>
-              <div className="space-y-3 animate-pulse">
-                <div className="h-5 w-1/3 bg-[#EFECE4] rounded" />
-                <div className="h-4 w-full bg-[#EFECE4] rounded" />
-                <div className="h-4 w-11/12 bg-[#EFECE4] rounded" />
-                <div className="h-4 w-5/6 bg-[#EFECE4] rounded" />
-                <div className="h-4 w-full bg-[#EFECE4] rounded" />
-              </div>
-            </div>
-          )}
-
-          {/* Turkish Editorial Reading Sheet */}
-          {!error && pageData && (
-            <article
-              className={`bg-white border border-[#E4DFD3] rounded-xl p-5 sm:p-8 transition-opacity duration-150 ${
-                loading ? 'opacity-60' : 'opacity-100'
-              }`}
-            >
-              {/* Top Reading Header & Pagination */}
-              <div className="pb-4 border-b border-[#EFECE4] flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-baseline gap-2.5">
-                    <h2 className="font-serif text-2xl font-semibold text-[#1B1917] truncate">
-                      {pageData.surahNumber}. {pageData.surahName}
-                    </h2>
-                    {pageData.arabicSurahName && (
-                      <span
-                        dir="rtl"
-                        lang="ar"
-                        className="font-arabic text-xl text-[#57524A] shrink-0"
-                      >
-                        {pageData.arabicSurahName}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-[#7A7368] tabular-nums">
-                    {pageData.surahMeaning} · {pageData.revelationType} · {pageData.ayahCount} ayet · Sayfa{' '}
-                    {pageData.page} / {pageData.totalPages}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={pageData.page <= 1 || loading}
-                    onClick={() => goToPage(pageData.page - 1)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-[#F8F6F1] border border-[#DCD6C8] text-[#1B1917] rounded-lg hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    <span>Önceki</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pageData.page >= pageData.totalPages || loading}
-                    onClick={() => goToPage(pageData.page + 1)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-[#F8F6F1] border border-[#DCD6C8] text-[#1B1917] rounded-lg hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span>Sonraki</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Turkish Tafsir Body (65-72ch archival measure) */}
-              <div className="mt-6 space-y-4 max-w-[68ch]">
-                {pageData.paragraphs.length === 0 ? (
-                  <p className="text-sm text-center text-[#7A7368] py-8">
-                    Bu bölümde metin bulunamadı.
-                  </p>
-                ) : (
-                  pageData.paragraphs.map((para) => {
-                    const isMatched = pageData.matchedParagraphId === para.id;
-
-                    if (para.kind === 'heading') {
-                      return (
-                        <h3
-                          key={para.id}
-                          ref={isMatched ? matchedParaRef : undefined}
-                          className={`pt-3 font-serif text-lg font-semibold text-[#164E3B] leading-snug ${
-                            isMatched
-                              ? 'bg-[#FBF6E8] border border-[#DFD4B8] rounded-lg px-4 py-2.5'
-                              : ''
-                          }`}
-                        >
-                          {para.text}
-                        </h3>
-                      );
-                    }
-
-                    if (para.kind === 'ayahLead') {
-                      return (
-                        <p
-                          key={para.id}
-                          ref={isMatched ? matchedParaRef : undefined}
-                          className={`text-[15.5px] sm:text-base leading-[1.85] text-[#1B1917] ${
-                            isMatched
-                              ? 'bg-[#FBF6E8] border border-[#DFD4B8] rounded-lg px-4 py-3.5 font-medium'
-                              : 'pt-2 border-t border-[#F2EFE8] first:border-t-0 first:pt-0'
-                          }`}
-                        >
-                          {para.text}
-                        </p>
-                      );
-                    }
-
-                    return (
-                      <p
-                        key={para.id}
-                        ref={isMatched ? matchedParaRef : undefined}
-                        className={`text-[15.5px] sm:text-base leading-[1.85] text-[#292524] ${
-                          isMatched
-                            ? 'bg-[#FBF6E8] border border-[#DFD4B8] rounded-lg px-4 py-3.5'
-                            : ''
-                        }`}
-                      >
-                        {para.text}
-                      </p>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Bottom Pagination & Source Attribution */}
-              <div className="mt-8 pt-5 border-t border-[#EFECE4] flex flex-wrap items-center justify-between gap-4">
-                <button
-                  type="button"
-                  disabled={pageData.page <= 1 || loading}
-                  onClick={() => goToPage(pageData.page - 1)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-[#F8F6F1] border border-[#DCD6C8] text-[#1B1917] rounded-lg hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>Önceki sayfa</span>
-                </button>
-
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[#7A7368] tabular-nums">
-                  <span>
-                    Sayfa <strong className="text-[#1B1917]">{pageData.page}</strong> /{' '}
-                    {pageData.totalPages}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <a
-                    href={pageData.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[#57524A] hover:text-[#164E3B] underline decoration-[#D4CDBE] underline-offset-4 transition-colors"
-                  >
-                    <span>Hak Dîni Kur’an Dili Arşivi</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={pageData.page >= pageData.totalPages || loading}
-                  onClick={() => goToPage(pageData.page + 1)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium bg-[#F8F6F1] border border-[#DCD6C8] text-[#1B1917] rounded-lg hover:bg-[#EFECE4] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <span>Sonraki sayfa</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </article>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
+            <div className="bg-[#FBF8F0] border border-[#DFD4B8] rounded-xl
