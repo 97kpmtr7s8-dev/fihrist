@@ -12,22 +12,22 @@ import type {
   TafsirTextRun,
 } from '../types.ts';
 
-// https://shamela-proxy.yamanmehmet74.workers.dev:
 const WORKER_URL = 'https://shamela-proxy.yamanmehmet74.workers.dev';
 
 const PAGE_CACHE = new Map<number, ShamelaTafsirPage>();
 
 async function fetchShamelaHtml(pageId: number, signal?: AbortSignal): Promise<string> {
   // 1. Öncelik: Kendi Cloudflare Worker vekiliniz
-  if (WORKER_URL && !WORKER_URL.includes('KULLANICI_ADINIZ')) {
+  try {
     const res = await fetch(`${WORKER_URL}?page=${pageId}`, { signal });
-    if (!res.ok) {
-      throw new Error(`Şamile vekil sunucusu hata döndürdü (${res.status}).`);
+    if (res.ok) {
+      const html = await res.text();
+      if (html && html.length > 300) {
+        return html;
+      }
     }
-    const html = await res.text();
-    if (html && html.length > 300) {
-      return html;
-    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
 
   // 2. Yedek: Genel vekiller
@@ -51,7 +51,7 @@ async function fetchShamelaHtml(pageId: number, signal?: AbortSignal): Promise<s
   }
 
   throw new Error(
-    'Şamile (shamela.ws) sayfasına erişilemedi. Cloudflare Worker adresinizi shamelaClient.ts içine ekleyin.'
+    'Şamile (shamela.ws) sayfasına erişilemedi. Lütfen sayfayı yenileyin veya aşağıdaki kaynak bağlantısından doğrudan açın.'
   );
 }
 
