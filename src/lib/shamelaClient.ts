@@ -16,30 +16,46 @@ const PAGE_CACHE = new Map<number, ShamelaTafsirPage>();
 
 async function fetchShamelaHtml(pageId: number, signal?: AbortSignal): Promise<string> {
   const targetUrl = `https://shamela.ws/book/${IBN_KATHIR_BOOK_ID}/${pageId}`;
+  const encoded = encodeURIComponent(targetUrl);
 
-  try {
-    const res = await fetch(
-      `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
-      { signal }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.contents && typeof data.contents === 'string') {
-        return data.contents;
+  const proxies: Array<{
+    url: string;
+    parse: (res: Response) => Promise<string>;
+  }> = [
+    {
+      url: `https://api.codetabs.com/v1/proxy?quest=${encoded}`,
+      parse: (res) => res.text(),
+    },
+    {
+      url: `https://api.allorigins.win/raw?url=${encoded}`,
+      parse: (res) => res.text(),
+    },
+    {
+      url: `https://thingproxy.freeboard.io/fetch/${targetUrl}`,
+      parse: (res) => res.text(),
+    },
+    {
+      url: `https://corsproxy.io/?url=${encoded}`,
+      parse: (res) => res.text(),
+    },
+  ];
+
+  for (const proxy of proxies) {
+    try {
+      const res = await fetch(proxy.url, { signal });
+      if (!res.ok) continue;
+      const html = await proxy.parse(res);
+      if (html && html.length > 500 && (html.includes('nass') || html.includes('shamela'))) {
+        return html;
       }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
     }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
 
-  const fallbackRes = await fetch(
-    `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
-    { signal }
+  throw new Error(
+    'Şamile (shamela.ws) sayfasına tarayıcı vekilleri üzerinden erişilemedi. Lütfen sayfayı yenileyin veya aşağıdaki kaynak bağlantısından doğrudan Şamile üzerinde açın.'
   );
-  if (!fallbackRes.ok) {
-    throw new Error('Şamile (shamela.ws) sunucusuna erişilemedi.');
-  }
-  return fallbackRes.text();
 }
 
 function classifyElement(el: Element): TafsirTextRun['kind'] {
