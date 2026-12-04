@@ -4,9 +4,11 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Languages,
   Loader2,
   RotateCcw,
   Search,
+  Sparkles,
 } from 'lucide-react';
 import {
   IBN_KATHIR_BOOK_ID,
@@ -16,6 +18,12 @@ import {
 } from '../data/ibnKathirIndex.ts';
 import { SURAHS, SURAH_BY_NUMBER } from '../data/surahs.ts';
 import { foldTurkish } from '../lib/textSearch.ts';
+import {
+  fetchIbnKathirByAyah,
+  fetchIbnKathirBySurah,
+  fetchIbnKathirPageById,
+} from '../lib/shamelaClient.ts';
+import { askGemini } from '../lib/geminiClient.ts';
 import type { EditionId, ShamelaTafsirPage, TafsirTextRun } from '../types.ts';
 
 export type TafsirTarget =
@@ -77,6 +85,12 @@ export function IbnKathirView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Gemini AI Çeviri / Özet durumu
+  const [aiResult, setAiResult] = useState<string | null>(null);
+  const [aiMode, setAiMode] = useState<'translate' | 'summarize' | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
   const [tocSearch, setTocSearch] = useState('');
   const [jumpSurah, setJumpSurah] = useState<number>(
     target.type === 'ayah' || target.type === 'surah'
@@ -94,24 +108,18 @@ export function IbnKathirView({
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setAiResult(null);
+    setAiError(null);
+    setAiMode(null);
 
-    let url = '';
-    if (target.type === 'page') {
-      url = `/api/tafsir/ibn-kathir/page/${target.pageId}`;
-    } else if (target.type === 'surah') {
-      url = `/api/tafsir/ibn-kathir/surah/${target.surahNumber}`;
-    } else {
-      url = `/api/tafsir/ibn-kathir/ayah/${target.surahNumber}/${target.ayahNumber}?edition=${encodeURIComponent(edition)}`;
-    }
+    const request =
+      target.type === 'page'
+        ? fetchIbnKathirPageById(target.pageId, controller.signal)
+        : target.type === 'surah'
+        ? fetchIbnKathirBySurah(target.surahNumber, controller.signal)
+        : fetchIbnKathirByAyah(target.surahNumber, target.ayahNumber, edition, controller.signal);
 
-    fetch(url, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error || 'Tefsir sayfası yüklenemedi.');
-        }
-        return res.json() as Promise<ShamelaTafsirPage>;
-      })
+    request
       .then((data) => {
         setPageData(data);
         setJumpPageInput(String(data.pageId));
@@ -135,6 +143,35 @@ export function IbnKathirView({
 
     return () => controller.abort();
   }, [target, edition]);
+
+  const handleRunGemini = async (mode: 'translate' | 'summarize') => {
+    if (!pageData || pageData.paragraphs.length === 0) return;
+    const rawArabic = pageData.paragraphs
+      .map((p) => p.runs.map((r) => r.text).join(''))
+      .join('\n\n');
+
+    setAiLoading(true);
+    setAiError(null);
+    setAiMode(mode);
+
+    const prompt =
+      mode === 'translate'
+        ? `Aşağıdaki İbn Kesîr Tefsiri Arapça metnini anlam kaybı olmadan, klasik tefsir ıstılahlarını koruyarak akıcı ve anlaşılır bir Türkçeye tercüme et. Ayet meallerini ve hadis rivayetlerini açıkça belirt:\n\n${rawArabic}`
+        : `Aşağıdaki İbn Kesîr Tefsiri Arapça metninin ana fikrini, zikredilen ayet ve sahabe/tabiin rivayetlerini maddeler halinde anlaşılır bir Türkçeyle özetle:\n\n${rawArabic}`;
+
+    try {
+      const reply = await askGemini(prompt);
+      setAiResult(reply);
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : 'Gemini yanıtı alınamadı. Alt kısımdaki "API Anahtarı" düğmesinden anahtarınızı kontrol edin.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const filteredToc = useMemo(() => {
     const q = foldTurkish(tocSearch.trim());
@@ -192,7 +229,6 @@ export function IbnKathirView({
           : 'max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12'
       }
     >
-      {/* Archival Section Header */}
       <div className="pb-6 border-b border-[#E4DFD3] flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium tracking-wider uppercase text-[#7A7368] tabular-nums">
@@ -206,7 +242,6 @@ export function IbnKathirView({
           </p>
         </div>
 
-        {/* Direct Page Jump */}
         <form
           onSubmit={handleJumpPageSubmit}
           className="flex items-center gap-2 text-xs shrink-0"
@@ -232,11 +267,8 @@ export function IbnKathirView({
         </form>
       </div>
 
-      {/* Main 2-Column Editorial Layout */}
       <div className="mt-7 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Navigation Column (4 cols) */}
         <aside className="lg:col-span-4 space-y-6 lg:sticky lg:top-24">
-          {/* Direct Surah + Ayah Locator */}
           <form
             onSubmit={handleJumpAyahSubmit}
             className="bg-white border border-[#E4DFD3] rounded-xl p-4 sm:p-5 space-y-3"
@@ -296,7 +328,6 @@ export function IbnKathirView({
             </div>
           </form>
 
-          {/* Searchable Surah Index */}
           <div className="bg-white border border-[#E4DFD3] rounded-xl p-4 sm:p-5">
             <h2 className="text-xs font-semibold tracking-wider uppercase text-[#7A7368]">
               Sure Fihristi
@@ -356,9 +387,7 @@ export function IbnKathirView({
           </div>
         </aside>
 
-        {/* Right Reading Canvas (8 cols) */}
         <div ref={contentTopRef} className="lg:col-span-8 space-y-5">
-          {/* Reference Verse Banner (when opened from a specific Ayah) */}
           {pageData?.referenceVerse && (
             <div className="bg-[#FBF8F0] border border-[#DFD4B8] rounded-xl p-5 sm:p-6">
               <p className="text-xs font-medium text-[#7A7368] tabular-nums">
@@ -379,7 +408,6 @@ export function IbnKathirView({
             </div>
           )}
 
-          {/* Error State */}
           {error && (
             <div className="bg-white border border-[#E6C5BC] rounded-xl p-8 text-center">
               <p className="text-sm font-medium text-[#9A3412]">{error}</p>
@@ -394,7 +422,6 @@ export function IbnKathirView({
             </div>
           )}
 
-          {/* Loading Skeleton */}
           {loading && !pageData && !error && (
             <div className="bg-white border border-[#E4DFD3] rounded-xl p-6 sm:p-8 space-y-5">
               <div className="flex items-center gap-2 text-sm text-[#57524A]">
@@ -411,14 +438,12 @@ export function IbnKathirView({
             </div>
           )}
 
-          {/* Shamela Tafsir Reading Sheet */}
           {!error && pageData && (
             <article
               className={`bg-white border border-[#E4DFD3] rounded-xl p-5 sm:p-8 transition-opacity duration-150 ${
                 loading ? 'opacity-60' : 'opacity-100'
               }`}
             >
-              {/* Top Reading Header & Pagination */}
               <div className="pb-4 border-b border-[#EFECE4] flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-baseline gap-2.5">
@@ -442,7 +467,26 @@ export function IbnKathirView({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={aiLoading || pageData.paragraphs.length === 0}
+                    onClick={() => handleRunGemini('translate')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#EAF2EE] border border-[#C6DDD1] text-[#164E3B] rounded-lg hover:bg-[#DCEAE3] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Languages className="w-3.5 h-3.5" />
+                    <span>Türkçeye Çevir</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiLoading || pageData.paragraphs.length === 0}
+                    onClick={() => handleRunGemini('summarize')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#FBF8F0] border border-[#DFD4B8] text-[#78350F] rounded-lg hover:bg-[#F5EFE0] disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Özetle</span>
+                  </button>
+
                   <button
                     type="button"
                     disabled={pageData.pageId <= 1 || loading}
@@ -464,6 +508,47 @@ export function IbnKathirView({
                 </div>
               </div>
 
+              {/* Gemini Çeviri / Özet Paneli */}
+              {(aiLoading || aiError || aiResult) && (
+                <div className="mt-5 rounded-xl border border-[#C6DDD1] bg-[#F4F8F6] p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#DCEAE3]">
+                    <span className="text-xs font-semibold text-[#164E3B]">
+                      {aiMode === 'translate'
+                        ? 'Gemini Türkçe Tercümesi'
+                        : 'Gemini Tefsir Özeti'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiResult(null);
+                        setAiError(null);
+                        setAiMode(null);
+                      }}
+                      className="text-xs text-[#57524A] hover:text-[#1B1917] cursor-pointer"
+                    >
+                      Kapat
+                    </button>
+                  </div>
+
+                  {aiLoading && (
+                    <div className="py-4 flex items-center gap-2 text-xs text-[#164E3B]">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Metin işleniyor…</span>
+                    </div>
+                  )}
+
+                  {aiError && (
+                    <p className="mt-2.5 text-xs text-[#9A3412]">{aiError}</p>
+                  )}
+
+                  {aiResult && !aiLoading && (
+                    <div className="mt-3 text-sm leading-relaxed text-[#1B1917] whitespace-pre-line">
+                      {aiResult}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Arabic Tafsir Body */}
               <div
                 dir="rtl"
@@ -483,7 +568,6 @@ export function IbnKathirView({
                 )}
               </div>
 
-              {/* Tahkik / Footnotes (Hamesh) */}
               {pageData.footnotes.length > 0 && (
                 <div className="mt-8 pt-5 border-t border-[#E4DFD3]">
                   <h3 className="text-xs font-semibold tracking-wider uppercase text-[#7A7368] mb-3">
@@ -501,7 +585,6 @@ export function IbnKathirView({
                 </div>
               )}
 
-              {/* Bottom Pagination & Shamela Source Attribution */}
               <div className="mt-8 pt-5 border-t border-[#EFECE4] flex flex-wrap items-center justify-between gap-4">
                 <button
                   type="button"
