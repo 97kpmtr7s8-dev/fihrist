@@ -13,7 +13,7 @@ import type {
 } from '../types.ts';
 
 // https://shamela-proxy.yamanmehmet74.workers.dev:
-const WORKER_URL = 'https://shamela-proxy.KULLANICI_ADINIZ.workers.dev';
+const WORKER_URL = 'https://shamela-proxy.yamanmehmet74.workers.dev';
 
 const PAGE_CACHE = new Map<number, ShamelaTafsirPage>();
 
