@@ -12,39 +12,36 @@ import type {
   TafsirTextRun,
 } from '../types.ts';
 
+// https://shamela-proxy.yamanmehmet74.workers.dev:
+const WORKER_URL = 'https://shamela-proxy.KULLANICI_ADINIZ.workers.dev';
+
 const PAGE_CACHE = new Map<number, ShamelaTafsirPage>();
 
 async function fetchShamelaHtml(pageId: number, signal?: AbortSignal): Promise<string> {
+  // 1. Öncelik: Kendi Cloudflare Worker vekiliniz
+  if (WORKER_URL && !WORKER_URL.includes('KULLANICI_ADINIZ')) {
+    const res = await fetch(`${WORKER_URL}?page=${pageId}`, { signal });
+    if (!res.ok) {
+      throw new Error(`Şamile vekil sunucusu hata döndürdü (${res.status}).`);
+    }
+    const html = await res.text();
+    if (html && html.length > 300) {
+      return html;
+    }
+  }
+
+  // 2. Yedek: Genel vekiller
   const targetUrl = `https://shamela.ws/book/${IBN_KATHIR_BOOK_ID}/${pageId}`;
   const encoded = encodeURIComponent(targetUrl);
 
-  const proxies: Array<{
-    url: string;
-    parse: (res: Response) => Promise<string>;
-  }> = [
-    {
-      url: `https://api.codetabs.com/v1/proxy?quest=${encoded}`,
-      parse: (res) => res.text(),
-    },
-    {
-      url: `https://api.allorigins.win/raw?url=${encoded}`,
-      parse: (res) => res.text(),
-    },
-    {
-      url: `https://thingproxy.freeboard.io/fetch/${targetUrl}`,
-      parse: (res) => res.text(),
-    },
-    {
-      url: `https://corsproxy.io/?url=${encoded}`,
-      parse: (res) => res.text(),
-    },
-  ];
-
-  for (const proxy of proxies) {
+  for (const proxyUrl of [
+    `https://api.codetabs.com/v1/proxy?quest=${encoded}`,
+    `https://api.allorigins.win/raw?url=${encoded}`,
+  ]) {
     try {
-      const res = await fetch(proxy.url, { signal });
+      const res = await fetch(proxyUrl, { signal });
       if (!res.ok) continue;
-      const html = await proxy.parse(res);
+      const html = await res.text();
       if (html && html.length > 500 && (html.includes('nass') || html.includes('shamela'))) {
         return html;
       }
@@ -54,7 +51,7 @@ async function fetchShamelaHtml(pageId: number, signal?: AbortSignal): Promise<s
   }
 
   throw new Error(
-    'Şamile (shamela.ws) sayfasına tarayıcı vekilleri üzerinden erişilemedi. Lütfen sayfayı yenileyin veya aşağıdaki kaynak bağlantısından doğrudan Şamile üzerinde açın.'
+    'Şamile (shamela.ws) sayfasına erişilemedi. Cloudflare Worker adresinizi shamelaClient.ts içine ekleyin.'
   );
 }
 
